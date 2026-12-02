@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { testsAPI } from '../api';
 import { useDebounce } from '../hooks/useDebounce';
+import Chat from './Chat';
 
 export default function TestList({ user, onLogout }) {
   const [tests, setTests] = useState([]);
@@ -12,6 +13,7 @@ export default function TestList({ user, onLogout }) {
   const [editingId, setEditingId] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const debouncedSearch = useDebounce(searchQuery, 500);
+  const [activeChatId, setActiveChatId] = useState(null);
 
   const loadTests = async (search = '') => {
     setLoading(true);
@@ -160,6 +162,7 @@ export default function TestList({ user, onLogout }) {
                 <small>Проходной: {test.passingScore}%</small>
               </div>
               <div className="actions">
+                <button onClick={() => setActiveChatId(test.id)}>💬</button>
                 <button onClick={() => handleEdit(test)}>✏️</button>
                 <button onClick={() => handleDelete(test.id)}>🗑️</button>
               </div>
@@ -167,6 +170,9 @@ export default function TestList({ user, onLogout }) {
           ))}
         </ul>
       )}
+              {activeChatId && (
+              <Chat testId={activeChatId} onClose={() => setActiveChatId(null)} />
+              )}
     </div>
   );
 }

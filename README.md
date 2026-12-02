@@ -17,3 +17,11 @@ REST API для управления тестами и результатами 
 1. Клонировать репозиторий:
    ```bash
    git clone https://github.com/DmitrySol/itivp2.git
+
+
+
+
+
+   dsoiod216_db_user
+   eLgdHHYtXhC70m0h
+   mongodb+srv://<db_username>:<db_password>@cluster0.pilpq14.mongodb.net/

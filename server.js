@@ -1,10 +1,15 @@
 require('dotenv').config();
+const http = require('http');
+const { Server } = require('socket.io');
+const jwt = require('jsonwebtoken');
+const Message = require('./mongo-models/Message');
 const cors = require('cors');
 const express = require('express');
 const { Op } = require('sequelize'); // Вынесли сюда для чистоты
 const { Test, Question, Result, sequelize } = require('./models');
 const { authenticate, isTeacherOrAdmin } = require('./middleware/auth');
-
+const mongoose = require('mongoose');
+const MongoTest = require('./mongo-models/Test');
 const app = express();
 
 app.use(cors({ origin: 'http://localhost:5173', credentials: true }));
@@ -315,22 +320,136 @@ app.get('/certificates/:code', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+app.get('/mongo/tests', authenticate, async (req, res, next) => {
+  try {
+    const tests = await MongoTest.find();
+    res.json({ success: true, count: tests.length, data: tests });
+  } catch (e) { next(e); }
+});
+
+app.post('/mongo/tests', authenticate, isTeacherOrAdmin, async (req, res, next) => {
+  try {
+    const newTest = await MongoTest.create(req.body);
+    res.status(201).json({ success: true, message: 'Тест создан в MongoDB', data: newTest });
+  } catch (e) { next(e); }
+});
+
+app.post('/mongo/tests/:id/questions', authenticate, isTeacherOrAdmin, async (req, res, next) => {
+  try {
+    const updatedTest = await MongoTest.findByIdAndUpdate(
+      req.params.id,
+      { $push: { questions: req.body } },
+      { new: true, runValidators: true }
+    );
+    if (!updatedTest) return res.status(404).json({ success: false, error: 'Тест не найден' });
+    res.json({ success: true, message: 'Вопрос добавлен', data: updatedTest });
+  } catch (e) { next(e); }
+});
+
+app.get('/mongo/tests/:id', authenticate, async (req, res, next) => {
+  try {
+    const test = await MongoTest.findById(req.params.id);
+    if (!test) return res.status(404).json({ success: false, error: 'Тест не найден' });
+    res.json({ success: true, data: test });
+  } catch (e) { next(e); }
+});
+
+app.put('/mongo/tests/:id', authenticate, isTeacherOrAdmin, async (req, res, next) => {
+  try {
+    const updated = await MongoTest.findByIdAndUpdate(
+      req.params.id,
+      req.body, // передаем то, что хотим обновить
+      { new: true, runValidators: true }
+    );
+    if (!updated) return res.status(404).json({ success: false, error: 'Тест не найден' });
+    res.json({ success: true, message: 'Тест обновлен', data: updated });
+  } catch (e) { next(e); }
+});
+
+app.delete('/mongo/tests/:id', authenticate, isTeacherOrAdmin, async (req, res, next) => {
+  try {
+    const deleted = await MongoTest.findByIdAndDelete(req.params.id);
+    if (!deleted) return res.status(404).json({ success: false, error: 'Тест не найден' });
+    res.json({ success: true, message: 'Тест удален', data: deleted });
+  } catch (e) { next(e); }
+});
+
 app.use((err, req, res, next) => {
   console.error(err.stack);
   res.status(500).json({ success: false, error: 'Внутренняя ошибка сервера' });
 });
 
-sequelize.authenticate()
-  .then(() => {
-    console.log('✅ Подключение к Supabase работает');
-    app.listen(PORT, () => {
-      console.log(`🚀 Платформа тестирования запущена на порту ${PORT}`);
-      console.log(`📍 http://localhost:${PORT}`);
+const server = http.createServer(app);
+const io = new Server(server, {
+  cors: {
+    origin: 'http://localhost:5173', 
+    methods: ['GET', 'POST'],
+    credentials: true
+  }
+});
+
+io.use(async (socket, next) => {
+  try {
+    const token = socket.handshake.auth.token;
+    if (!token) return next(new Error('Требуется авторизация'));
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const { User } = require('./models'); 
+    const user = await User.findByPk(decoded.id);
+    if (!user) return next(new Error('Пользователь не найден'));
+    socket.user = { id: user.id, email: user.email, role: user.role };
+    next();
+  } catch (err) {
+    next(new Error('Недействительный токен'));
+  }
+});
+io.on('connection', (socket) => {
+  console.log(`🟢 Пользователь подключился: ${socket.user.email}`);
+  socket.on('join_room', async (testId) => {
+    socket.join(`test_${testId}`);
+    socket.to(`test_${testId}`).emit('user_joined', {
+      message: `${socket.user.email} присоединился к обсуждению`,
+      user: socket.user.email
     });
-  })
-  .catch(err => {
-    console.error('❌ Ошибка подключения к БД:', err.message);
-    process.exit(1);
+    try {
+      const history = await Message.find({ testId }).sort({ timestamp: 1 }).limit(50);
+      socket.emit('chat_history', history);
+    } catch (err) {
+      console.error('Ошибка загрузки истории:', err);
+    }
   });
+  socket.on('send_message', async (data) => {
+    try {
+      const newMessage = await Message.create({
+        testId: data.testId,
+        userEmail: socket.user.email,
+        text: data.text
+      });
+      io.to(`test_${data.testId}`).emit('receive_message', {
+        _id: newMessage._id,
+        userEmail: newMessage.userEmail,
+        text: newMessage.text,
+        timestamp: newMessage.timestamp
+      });
+    } catch (err) {
+      console.error('Ошибка сохранения сообщения:', err);
+    }
+  });
+  socket.on('disconnect', () => {
+    console.log(`🔴 Пользователь отключился: ${socket.user.email}`);
+  });
+});
+
+mongoose.connect(process.env.MONGO_URI)
+  .then(() => console.log('✅ MongoDB connected'))
+  .catch(err => console.error('⚠️ Ошибка MongoDB:', err.message));
+
+sequelize.authenticate()
+  .then(() => console.log('✅ Подключение к Supabase работает'))
+  .catch(err => console.error('⚠️ Ошибка Postgres:', err.message));
+
+server.listen(PORT, () => {
+  console.log(`🚀 Платформа тестирования запущена на порту ${PORT}`);
+  console.log(`📍 http://localhost:${PORT}`);
+});
 
 module.exports = app;
