@@ -374,6 +374,13 @@ app.delete('/mongo/tests/:id', authenticate, isTeacherOrAdmin, async (req, res, 
   } catch (e) { next(e); }
 });
 
+app.get('/health', (req, res) => {
+  res.status(200).json({ status: 'OK', message: 'Backend is healthy' });
+});
+
+
+app.use(cors({ origin: 'http://localhost', credentials: true }));
+
 app.use((err, req, res, next) => {
   console.error(err.stack);
   res.status(500).json({ success: false, error: 'Внутренняя ошибка сервера' });
