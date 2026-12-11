@@ -33,10 +33,12 @@ export const authAPI = {
 export const testsAPI = {
   getAll: (search = '') => api.get('/tests', { params: { search } }), 
   getById: (id) => api.get(`/tests/${id}`),
+  getForEdit: (id) => api.get(`/tests/${id}/edit`),
   create: (data) => api.post('/tests', data),
   update: (id, data) => api.put(`/tests/${id}`, data),
   remove: (id) => api.delete(`/tests/${id}`),
-  submit: (id, answers) => api.post(`/tests/${id}/submit`, { answers })
+  submit: (id, answers) => api.post(`/tests/${id}/submit`, { answers }),
+  getUserResults: (userId) => api.get(`/results/user/${userId}`) 
 };
 
 export default api;

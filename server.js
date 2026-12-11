@@ -31,7 +31,8 @@ app.get('/tests', authenticate, async (req, res, next) => {
 
     const tests = await Test.findAll({
       where: whereCondition,
-      include: [{ model: Question, as: 'questions' }]
+      include: [{ model: Question, as: 'questions' }],
+      order: [[{ model: Question, as: 'questions' }, 'id', 'ASC']]
     });
 
     res.json({
@@ -53,7 +54,8 @@ app.get('/tests', authenticate, async (req, res, next) => {
 app.get('/tests/:id', authenticate, async (req, res, next) => {
   try {
     const test = await Test.findByPk(req.params.id, {
-      include: [{ model: Question, as: 'questions' }]
+      include: [{ model: Question, as: 'questions' }],
+      order: [[{ model: Question, as: 'questions' }, 'id', 'ASC']]
     });
 
     if (!test) {
@@ -81,6 +83,21 @@ app.get('/tests/:id', authenticate, async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+app.get('/results/user/:userId', authenticate, async (req, res, next) => {
+  try {
+    if (req.user.role === 'user' && req.user.id !== Number(req.params.userId)) {
+      return res.status(403).json({ success: false, error: 'Доступ запрещен' });
+    }
+
+    const results = await Result.findAll({
+      where: { userId: req.params.userId },
+      order: [['createdAt', 'DESC']]
+    });
+
+    res.json({ success: true, data: results });
+  } catch (e) { next(e); }
+});
+
 app.post('/tests', authenticate, isTeacherOrAdmin, async (req, res, next) => {
   try {
     const { title, description, questions, passingScore, timeLimit } = req.body;
@@ -89,16 +106,15 @@ app.post('/tests', authenticate, isTeacherOrAdmin, async (req, res, next) => {
       return res.status(400).json({ success: false, error: 'Поле title обязательно' });
     }
 
+    // Если вопросы не пришли, создаем дефолтный (как у тебя было)
     const questionsData = (questions && Array.isArray(questions) && questions.length > 0) 
       ? questions 
       : [{ question: 'Вопрос по умолчанию', options: ['Да', 'Нет'], correctAnswer: 0 }];
 
+    // Валидация вопросов (опционально, но полезно)
     for (let q of questionsData) {
-      if (!q.question || !q.options || !Array.isArray(q.options) || q.options.length < 2) {
+      if (!q || typeof q.question !== 'string' || !q.question.trim() || !Array.isArray(q.options) || q.options.length < 2 || q.options.some(option => typeof option !== 'string' || !option.trim()) || !Number.isInteger(q.correctAnswer) || q.correctAnswer < 0 || q.correctAnswer >= q.options.length) {
         return res.status(400).json({ success: false, error: 'Каждый вопрос должен иметь question и options (минимум 2)' });
-      }
-      if (q.correctAnswer === undefined || q.correctAnswer >= q.options.length) {
-        return res.status(400).json({ success: false, error: 'Некорректный индекс правильного ответа' });
       }
     }
 
@@ -111,14 +127,14 @@ app.post('/tests', authenticate, isTeacherOrAdmin, async (req, res, next) => {
       }, { transaction: t });
 
       await Question.bulkCreate(
-        questionsData.map(q => ({
-          question: q.question,
-          options: JSON.stringify(q.options),
-          correctAnswer: q.correctAnswer,
-          testId: test.id
-        })),
-        { transaction: t }
-      );
+  questionsData.map(q => ({
+    question: q.question,
+    options: JSON.stringify(q.options), // ОБЯЗАТЕЛЬНО JSON.stringify
+    correctAnswer: q.correctAnswer,
+    testId: test.id
+  })),
+  { transaction: t }
+);
 
       return test;
     });
@@ -126,16 +142,23 @@ app.post('/tests', authenticate, isTeacherOrAdmin, async (req, res, next) => {
     res.status(201).json({
       success: true,
       message: 'Тест создан',
-      data: {
-        id: newTest.id,
-        title: newTest.title,
-        description: newTest.description,
-        passingScore: newTest.passingScore,
-        timeLimit: newTest.timeLimit,
-        questionsCount: questionsData.length,
-        createdAt: newTest.createdAt
-      }
+      data: { id: newTest.id, title: newTest.title /* ... */ }
     });
+  } catch (e) { next(e); }
+});
+
+app.get('/tests/:id/edit', authenticate, isTeacherOrAdmin, async (req, res, next) => {
+  try {
+    const test = await Test.findByPk(req.params.id, {
+      include: [{ model: Question, as: 'questions' }],
+      order: [[{ model: Question, as: 'questions' }, 'id', 'ASC']]
+    });
+    if (!test) return res.status(404).json({ success: false, error: 'Тест не найден' });
+    res.json({ success: true, data: {
+      id: test.id, title: test.title, description: test.description,
+      passingScore: test.passingScore, timeLimit: test.timeLimit,
+      questions: test.questions.map(q => ({ id: q.id, question: q.question, options: JSON.parse(q.options), correctAnswer: q.correctAnswer }))
+    } });
   } catch (e) { next(e); }
 });
 
@@ -146,16 +169,28 @@ app.put('/tests/:id', authenticate, isTeacherOrAdmin, async (req, res, next) => 
       return res.status(404).json({ success: false, error: 'Тест не найден' });
     }
 
-    const { title, description, timeLimit, passingScore } = req.body;
+    const { title, description, timeLimit, passingScore, questions } = req.body;
     if (!title) {
       return res.status(400).json({ success: false, error: 'Поле title обязательно' });
     }
 
-    await test.update({
+    if (questions !== undefined && (!Array.isArray(questions) || !questions.length || questions.some(q =>
+      !q || typeof q.question !== 'string' || !q.question.trim() || !Array.isArray(q.options) || q.options.length < 2 ||
+      q.options.some(option => typeof option !== 'string' || !option.trim()) ||
+      !Number.isInteger(q.correctAnswer) || q.correctAnswer < 0 || q.correctAnswer >= q.options.length
+    ))) return res.status(400).json({ success: false, error: 'Некорректные вопросы или варианты ответов' });
+
+    await sequelize.transaction(async transaction => {
+      await test.update({
       title,
       description: description ?? test.description,
       timeLimit: timeLimit ?? test.timeLimit,
       passingScore: passingScore ?? test.passingScore
+      }, { transaction });
+      if (questions !== undefined) {
+        await Question.destroy({ where: { testId: test.id }, transaction });
+        await Question.bulkCreate(questions.map(q => ({ question: q.question, options: JSON.stringify(q.options), correctAnswer: q.correctAnswer, testId: test.id })), { transaction });
+      }
     });
 
     res.json({
@@ -205,7 +240,8 @@ const generateCertificate = (userName, testTitle, score, total) => {
 app.post('/tests/:id/submit', authenticate, async (req, res, next) => {
   try {
     const test = await Test.findByPk(req.params.id, {
-      include: [{ model: Question, as: 'questions' }]
+      include: [{ model: Question, as: 'questions' }],
+      order: [[{ model: Question, as: 'questions' }, 'id', 'ASC']]
     });
     if (!test) {
       return res.status(404).json({ success: false, error: 'Тест не найден' });
@@ -279,7 +315,7 @@ app.post('/tests/:id/submit', authenticate, async (req, res, next) => {
 
 app.get('/results', authenticate, async (req, res, next) => {
   try {
-    const results = await Result.findAll({ order: [['createdAt', 'DESC']] });
+    const results = await Result.findAll({ where: req.user.role === 'user' ? { userId: req.user.id } : {}, order: [['createdAt', 'DESC']] });
 
     res.json({
       success: true,
@@ -358,7 +394,7 @@ app.put('/mongo/tests/:id', authenticate, isTeacherOrAdmin, async (req, res, nex
   try {
     const updated = await MongoTest.findByIdAndUpdate(
       req.params.id,
-      req.body, // передаем то, что хотим обновить
+      req.body,
       { new: true, runValidators: true }
     );
     if (!updated) return res.status(404).json({ success: false, error: 'Тест не найден' });
@@ -412,33 +448,44 @@ io.use(async (socket, next) => {
 io.on('connection', (socket) => {
   console.log(`🟢 Пользователь подключился: ${socket.user.email}`);
   socket.on('join_room', async (testId) => {
+    testId = Number(testId);
+    if (!Number.isSafeInteger(testId) || testId < 1) return;
     socket.join(`test_${testId}`);
     socket.to(`test_${testId}`).emit('user_joined', {
       message: `${socket.user.email} присоединился к обсуждению`,
       user: socket.user.email
     });
     try {
-      const history = await Message.find({ testId }).sort({ timestamp: 1 }).limit(50);
-      socket.emit('chat_history', history);
+      const history = await Message.find({ testId }).sort({ timestamp: -1, _id: -1 }).limit(50).lean();
+      socket.emit('chat_history', history.reverse());
     } catch (err) {
       console.error('Ошибка загрузки истории:', err);
+      socket.emit('chat_error', 'Не удалось загрузить историю сообщений');
     }
   });
-  socket.on('send_message', async (data) => {
+  socket.on('send_message', async (data, acknowledge = () => {}) => {
     try {
+      if (typeof acknowledge !== 'function') acknowledge = () => {};
+      const testId = Number(data?.testId);
+      const text = typeof data?.text === 'string' ? data.text.trim() : '';
+      if (!Number.isSafeInteger(testId) || testId < 1 || !socket.rooms.has(`test_${testId}`) || !text || text.length > 2000) {
+        return acknowledge({ success: false, error: 'Не удалось отправить сообщение' });
+      }
       const newMessage = await Message.create({
-        testId: data.testId,
+        testId,
         userEmail: socket.user.email,
-        text: data.text
+        text
       });
-      io.to(`test_${data.testId}`).emit('receive_message', {
+      io.to(`test_${testId}`).emit('receive_message', {
         _id: newMessage._id,
         userEmail: newMessage.userEmail,
         text: newMessage.text,
         timestamp: newMessage.timestamp
       });
+      acknowledge({ success: true });
     } catch (err) {
       console.error('Ошибка сохранения сообщения:', err);
+      if (typeof acknowledge === 'function') acknowledge({ success: false, error: 'Не удалось сохранить сообщение' });
     }
   });
   socket.on('disconnect', () => {

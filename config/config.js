@@ -1,6 +1,6 @@
 require('dotenv').config();
 
-// Приоритет IPv4 при DNS-резолвинге — решает проблему ENOTFOUND
+
 const dns = require('dns');
 dns.setDefaultResultOrder('ipv4first');
 
@@ -17,7 +17,7 @@ const common = {
   pool: {
     max: 5,
     min: 0,
-    acquire: 60000,  // увеличили таймаут установки соединения
+    acquire: 60000,  
     idle: 10000
   },
   retry: {

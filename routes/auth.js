@@ -17,7 +17,7 @@ const generateToken = (user) => {
 
 router.post('/register', async (req, res, next) => {
   try {
-    const { email, password, role } = req.body;
+    const { email, password } = req.body;
 
     if (!email || !password) {
       return res.status(400).json({
@@ -45,7 +45,7 @@ router.post('/register', async (req, res, next) => {
     const user = await User.create({
       email,
       passwordHash,
-      role: role || 'user'
+      role: 'user'
     });
 
     const token = generateToken(user);

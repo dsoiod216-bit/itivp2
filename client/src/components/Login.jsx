@@ -1,5 +1,7 @@
 import { useState } from 'react';
+import { Box, Paper, Typography, TextField, Button, Alert } from '@mui/material';
 import { authAPI } from '../api';
+import toast from 'react-hot-toast';
 
 export default function Login({ onLogin }) {
   const [email, setEmail] = useState('');
@@ -19,6 +21,7 @@ export default function Login({ onLogin }) {
       const { token, user } = res.data.data;
 
       localStorage.setItem('token', token);
+      toast.success(mode === 'login' ? 'Добро пожаловать!' : 'Аккаунт создан!');
       onLogin(user);
     } catch (err) {
       setError(err.response?.data?.error || 'Ошибка соединения с сервером');
@@ -28,40 +31,49 @@ export default function Login({ onLogin }) {
   };
 
   return (
-    <div className="auth-container">
-      <h2>{mode === 'login' ? 'Вход' : 'Регистрация'}</h2>
+    <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh', bgcolor: '#f4f5f7' }}>
+      <Paper elevation={3} sx={{ p: 4, maxWidth: 400, width: '100%', borderRadius: 3 }}>
+        <Typography variant="h5" align="center" sx={{ mb: 3, fontWeight: 700, color: '#1e293b' }}>
+          {mode === 'login' ? 'Вход в систему' : 'Регистрация'}
+        </Typography>
 
-      <form onSubmit={handleSubmit} className="form auth-form">
-        <input
-          type="email"
-          placeholder="Email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          required
-        />
-        <input
+        {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+
+        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <TextField
+            label="Email"
+            type="email"
+            variant="outlined"
+            fullWidth
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            required
+          />
+
+          <TextField
+          label="Пароль"
           type="password"
-          placeholder="Пароль"
+          variant="outlined"
+          fullWidth
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           required
-          minLength={6}
-        />
+          slotProps={{ htmlInput: { minLength: 6 } }} 
+          />
 
-        {error && <p className="error">{error}</p>}
+          <Button type="submit" variant="contained" size="large" disabled={loading} sx={{ mt: 1, py: 1.5, fontWeight: 'bold' }}>
+            {loading ? 'Подождите...' : mode === 'login' ? 'Войти' : 'Зарегистрироваться'}
+          </Button>
+        </form>
 
-        <button type="submit" disabled={loading}>
-          {loading ? 'Подождите...' : mode === 'login' ? 'Войти' : 'Зарегистрироваться'}
-        </button>
-      </form>
-
-      <button
-        type="button"
-        className="link"
-        onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError(null); }}
-      >
-        {mode === 'login' ? 'Нет аккаунта? Зарегистрироваться' : 'Уже есть аккаунт? Войти'}
-      </button>
-    </div>
+        <Button 
+          fullWidth 
+          sx={{ mt: 2, textTransform: 'none' }}
+          onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError(null); }}
+        >
+          {mode === 'login' ? 'Нет аккаунта? Зарегистрироваться' : 'Уже есть аккаунт? Войти'}
+        </Button>
+      </Paper>
+    </Box>
   );
 }
